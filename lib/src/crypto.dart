@@ -1,131 +1,136 @@
-import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:cryptography/cryptography.dart';
-import 'package:moxlib/moxlib.dart';
-import 'package:omemo_dart/src/errors.dart';
-import 'package:omemo_dart/src/keys.dart';
 
-/// Performs X25519 with [kp] and [pk]. If [identityKey] is set, then
-/// it indicates which of [kp] ([identityKey] == 1) or [pk] ([identityKey] == 2)
-/// is the identity key. This is needed since the identity key pair/public key is
-/// an Ed25519 key, but we need them as X25519 keys for DH.
-Future<List<int>> omemoDH(
-  OmemoKeyPair kp,
-  OmemoPublicKey pk,
-  int identityKey,
-) async {
-  var ckp = kp;
-  var cpk = pk;
+import 'package:omemo_dart/src/constants.dart';
+import 'package:omemo_dart/src/helpers.dart';
 
-  if (identityKey == 1) {
-    ckp = await kp.toCurve25519();
-  } else if (identityKey == 2) {
-    cpk = await pk.toCurve25519();
-  }
+/// Result of encrypting a UTF-8 body with AES-128-GCM under the Conversations
+/// "auth tag in key" convention.
+class AxolotlPayloadEncryption {
+  const AxolotlPayloadEncryption({
+    required this.ciphertextWithoutTag,
+    required this.keyPlusTag,
+    required this.iv,
+  });
 
-  final shared = await Cryptography.instance.x25519().sharedSecretKey(
-        keyPair: await ckp.asKeyPair(),
-        remotePublicKey: cpk.asPublicKey(),
-      );
+  /// Ciphertext with the 16-byte GCM tag removed (goes into `<payload>`).
+  final List<int> ciphertextWithoutTag;
 
-  return shared.extractBytes();
-}
+  /// `AES-key(16) ‖ GCM-tag(16)` — what each `<key>` encrypts with Signal.
+  final List<int> keyPlusTag;
 
-class HkdfKeyResult {
-  const HkdfKeyResult(this.encryptionKey, this.authenticationKey, this.iv);
-  final List<int> encryptionKey;
-  final List<int> authenticationKey;
+  /// 12-byte IV for `<iv>`.
   final List<int> iv;
 }
 
-/// cryptography _really_ wants to check the MAC output from AES-256-CBC. Since
-/// we don't have it, we need the MAC check to always "pass".
-class NoMacSecretBox extends SecretBox {
-  NoMacSecretBox(super.cipherText, {required super.nonce})
-      : super(mac: Mac.empty);
-
-  @override
-  Future<void> checkMac({
-    required MacAlgorithm macAlgorithm,
-    required SecretKey secretKey,
-    required List<int> aad,
-  }) async {}
-}
-
-/// OMEMO 0.8.3 often derives the three keys for encryption, authentication and the IV from
-/// some input using HKDF-SHA-256. As such, this is a helper function that already provides
-/// those three keys from [input] and the info string [info].
-Future<HkdfKeyResult> deriveEncryptionKeys(List<int> input, String info) async {
-  final algorithm = Hkdf(
-    hmac: Hmac(Sha256()),
-    outputLength: 80,
-  );
-  final result = await algorithm.deriveKey(
-    secretKey: SecretKey(input),
-    nonce: List<int>.filled(32, 0x0),
-    info: utf8.encode(info),
-  );
-  final bytes = await result.extractBytes();
-
-  return HkdfKeyResult(
-    bytes.sublist(0, 32),
-    bytes.sublist(32, 64),
-    bytes.sublist(64, 80),
-  );
-}
-
-/// A small helper function to make AES-256-CBC easier. Encrypt [plaintext] using [key] as
-/// the encryption key and [iv] as the IV. Returns the ciphertext.
-Future<List<int>> aes256CbcEncrypt(
+/// Encrypt [plaintext] with a fresh AES-128 key and 12-byte IV.
+Future<AxolotlPayloadEncryption> axolotlEncryptPayload(
   List<int> plaintext,
-  List<int> key,
-  List<int> iv,
 ) async {
-  final algorithm = AesCbc.with256bits(
-    macAlgorithm: MacAlgorithm.empty,
-  );
-  final result = await algorithm.encrypt(
+  final key = generateRandomBytes(axolotlAesKeyLength);
+  final iv = generateRandomBytes(axolotlIvLength);
+  final algorithm = AesGcm.with128bits();
+  final box = await algorithm.encrypt(
     plaintext,
     secretKey: SecretKey(key),
     nonce: iv,
   );
 
-  return result.cipherText;
+  final ciphertext = box.cipherText;
+  final tag = box.mac.bytes;
+  if (tag.length != axolotlGcmTagLength) {
+    throw StateError('Unexpected GCM tag length ${tag.length}');
+  }
+
+  if (axolotlPutAuthTagIntoKey) {
+    return AxolotlPayloadEncryption(
+      ciphertextWithoutTag: ciphertext,
+      keyPlusTag: [...key, ...tag],
+      iv: iv,
+    );
+  }
+
+  return AxolotlPayloadEncryption(
+    ciphertextWithoutTag: [...ciphertext, ...tag],
+    keyPlusTag: key,
+    iv: iv,
+  );
 }
 
-/// A small helper function to make AES-256-CBC easier. Decrypt [ciphertext] using [key] as
-/// the encryption key and [iv] as the IV. Returns the ciphertext.
-Future<Result<MalformedCiphertextError, List<int>>> aes256CbcDecrypt(
-  List<int> ciphertext,
-  List<int> key,
-  List<int> iv,
-) async {
-  final algorithm = AesCbc.with256bits(
-    macAlgorithm: MacAlgorithm.empty,
-  );
-  try {
-    return Result(
-      await algorithm.decrypt(
-        NoMacSecretBox(
-          ciphertext,
-          nonce: iv,
-        ),
-        secretKey: SecretKey(key),
-      ),
+/// Decrypt [ciphertextWithoutTag] using material recovered from a Signal
+/// `<key>` ([keyPlusTag]) and the wire [iv].
+Future<List<int>> axolotlDecryptPayload({
+  required List<int> ciphertextWithoutTag,
+  required List<int> keyPlusTag,
+  required List<int> iv,
+}) async {
+  if (keyPlusTag.length < axolotlAesKeyLength) {
+    throw ArgumentError('key material too short: ${keyPlusTag.length}');
+  }
+
+  List<int> key;
+  List<int> ciphertext;
+  List<int> tag;
+
+  if (axolotlPutAuthTagIntoKey) {
+    if (keyPlusTag.length < axolotlAesKeyLength + axolotlGcmTagLength) {
+      // Conversations rejects this as OutdatedSenderException.
+      throw ArgumentError(
+        'key+tag too short for auth-tag-in-key mode: ${keyPlusTag.length}',
+      );
+    }
+    key = keyPlusTag.sublist(0, axolotlAesKeyLength);
+    tag = keyPlusTag.sublist(
+      axolotlAesKeyLength,
+      axolotlAesKeyLength + axolotlGcmTagLength,
     );
-  } catch (ex) {
-    return Result(MalformedCiphertextError(ex));
+    ciphertext = ciphertextWithoutTag;
+  } else {
+    key = keyPlusTag.sublist(0, axolotlAesKeyLength);
+    if (ciphertextWithoutTag.length < axolotlGcmTagLength) {
+      throw ArgumentError('ciphertext too short');
+    }
+    ciphertext = ciphertextWithoutTag.sublist(
+      0,
+      ciphertextWithoutTag.length - axolotlGcmTagLength,
+    );
+    tag = ciphertextWithoutTag.sublist(
+      ciphertextWithoutTag.length - axolotlGcmTagLength,
+    );
+  }
+
+  final algorithm = AesGcm.with128bits();
+  return algorithm.decrypt(
+    SecretBox(ciphertext, nonce: iv, mac: Mac(tag)),
+    secretKey: SecretKey(key),
+  );
+}
+
+/// Move auth tag from ciphertext end onto the key (Smack/Conversations helper).
+void moveAuthTagOntoKey({
+  required List<int> messageKey,
+  required List<int> ciphertextWithTag,
+  required List<int> outKeyPlusTag,
+  required List<int> outCiphertextWithoutTag,
+}) {
+  assert(messageKey.length == axolotlAesKeyLength, 'AES-128 key');
+  assert(
+    ciphertextWithTag.length >= axolotlGcmTagLength,
+    'ciphertext must include tag',
+  );
+  final bodyLen = ciphertextWithTag.length - axolotlGcmTagLength;
+  for (var i = 0; i < axolotlAesKeyLength; i++) {
+    outKeyPlusTag[i] = messageKey[i];
+  }
+  for (var i = 0; i < axolotlGcmTagLength; i++) {
+    outKeyPlusTag[axolotlAesKeyLength + i] = ciphertextWithTag[bodyLen + i];
+  }
+  for (var i = 0; i < bodyLen; i++) {
+    outCiphertextWithoutTag[i] = ciphertextWithTag[i];
   }
 }
 
-/// OMEMO often uses the output of a HMAC-SHA-256 truncated to its first 16 bytes.
-/// Calculate the HMAC-SHA-256 of [input] using the authentication key [key] and
-/// truncate the output to 16 bytes.
-Future<List<int>> truncatedHmac(List<int> input, List<int> key) async {
-  final algorithm = Hmac.sha256();
-  final result = await algorithm.calculateMac(
-    input,
-    secretKey: SecretKey(key),
-  );
-
-  return result.bytes.sublist(0, 16);
-}
+/// Convenience: secure random as [Uint8List].
+Uint8List axolotlRandomBytes(int length) =>
+    Uint8List.fromList(generateRandomBytes(length));

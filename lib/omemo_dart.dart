@@ -1,19 +1,19 @@
+/// OMEMO 0.3.0 / Conversations axolotl.
+///
+/// Wire format: `eu.siacs.conversations.axolotl` with AES-128-GCM
+/// (auth-tag-in-key) and libsignal PreKeySignalMessage / SignalMessage.
 library omemo_dart;
 
-export 'src/double_ratchet/double_ratchet.dart';
-export 'src/errors.dart';
-export 'src/helpers.dart';
-export 'src/keys.dart';
-export 'src/omemo/bundle.dart';
-export 'src/omemo/device.dart';
-export 'src/omemo/encrypted_key.dart';
-export 'src/omemo/encryption_result.dart';
-export 'src/omemo/errors.dart';
-export 'src/omemo/fingerprint.dart';
-export 'src/omemo/omemo.dart';
-export 'src/omemo/ratchet_data.dart';
-export 'src/omemo/ratchet_map_key.dart';
-export 'src/omemo/stanza.dart';
-export 'src/trust/base.dart';
-export 'src/trust/btbv.dart';
-export 'src/x3dh/x3dh.dart';
+export 'package:omemo_dart/src/constants.dart';
+export 'package:omemo_dart/src/crypto.dart';
+export 'package:omemo_dart/src/errors.dart';
+export 'package:omemo_dart/src/helpers.dart';
+export 'package:omemo_dart/src/omemo/bundle.dart';
+export 'package:omemo_dart/src/omemo/can_send.dart';
+export 'package:omemo_dart/src/omemo/decryption_result.dart';
+export 'package:omemo_dart/src/omemo/device.dart';
+export 'package:omemo_dart/src/omemo/encrypted_key.dart';
+export 'package:omemo_dart/src/omemo/encryption_result.dart';
+export 'package:omemo_dart/src/omemo/fingerprint.dart';
+export 'package:omemo_dart/src/omemo/manager.dart';
+export 'package:omemo_dart/src/omemo/stanza.dart';

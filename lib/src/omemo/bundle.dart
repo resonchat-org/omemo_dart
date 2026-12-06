@@ -1,58 +1,94 @@
 import 'dart:convert';
-import 'package:cryptography/cryptography.dart';
-import 'package:hex/hex.dart';
-import 'package:omemo_dart/src/keys.dart';
+import 'dart:typed_data';
 
-class OmemoBundle {
-  const OmemoBundle(
-    this.jid,
-    this.id,
-    this.spkEncoded,
-    this.spkId,
-    this.spkSignatureEncoded,
-    this.ikEncoded,
-    this.opksEncoded,
-  );
+import 'package:libsignal_protocol_dart/libsignal_protocol_dart.dart';
+import 'package:meta/meta.dart';
 
-  /// The bare Jid the Bundle belongs to
+import 'package:omemo_dart/src/omemo/fingerprint.dart';
+
+/// Remote device bundle for OMEMO 0.3.0 / Conversations PEP.
+///
+/// Key material is stored as base64 of libsignal `serialize()` output
+/// (identity / prekeys include the `0x05` type byte).
+@immutable
+class AxolotlBundle {
+  const AxolotlBundle({
+    required this.jid,
+    required this.deviceId,
+    required this.signedPreKeyId,
+    required this.signedPreKeyPublicEncoded,
+    required this.signedPreKeySignatureEncoded,
+    required this.identityKeyEncoded,
+    required this.preKeysEncoded,
+    this.registrationId,
+  });
+
   final String jid;
+  final int deviceId;
+  final int signedPreKeyId;
+  final String signedPreKeyPublicEncoded;
+  final String signedPreKeySignatureEncoded;
+  final String identityKeyEncoded;
 
-  /// The device Id
-  final int id;
+  /// Map of preKeyId → base64(public key serialize()).
+  final Map<int, String> preKeysEncoded;
 
-  /// The SPK but base64 encoded
-  final String spkEncoded;
-  final int spkId;
+  /// Optional remote registration id (same as device id in Conversations).
+  final int? registrationId;
 
-  /// The SPK signature but base64 encoded
-  final String spkSignatureEncoded;
-
-  /// The IK but base64 encoded
-  final String ikEncoded;
-
-  /// The mapping of a OPK's id to the base64 encoded data
-  final Map<int, String> opksEncoded;
-
-  OmemoPublicKey get spk {
-    final data = base64Decode(spkEncoded);
-    return OmemoPublicKey.fromBytes(data, KeyPairType.x25519);
+  IdentityKey get identityKey {
+    final bytes = base64Decode(identityKeyEncoded);
+    return IdentityKey.fromBytes(Uint8List.fromList(bytes), 0);
   }
 
-  OmemoPublicKey get ik {
-    final data = base64Decode(ikEncoded);
-    return OmemoPublicKey.fromBytes(data, KeyPairType.ed25519);
+  ECPublicKey get signedPreKeyPublic {
+    final bytes = base64Decode(signedPreKeyPublicEncoded);
+    return Curve.decodePoint(Uint8List.fromList(bytes), 0);
   }
 
-  OmemoPublicKey getOpk(int id) {
-    final data = base64Decode(opksEncoded[id]!);
-    return OmemoPublicKey.fromBytes(data, KeyPairType.x25519);
+  Uint8List get signedPreKeySignature =>
+      Uint8List.fromList(base64Decode(signedPreKeySignatureEncoded));
+
+  /// Pick one prekey (or null if the map is empty — Spekey-less bundle).
+  MapEntry<int, ECPublicKey>? pickPreKey() {
+    if (preKeysEncoded.isEmpty) return null;
+    final id = preKeysEncoded.keys.first;
+    final bytes = base64Decode(preKeysEncoded[id]!);
+    return MapEntry(id, Curve.decodePoint(Uint8List.fromList(bytes), 0));
   }
 
-  List<int> get spkSignature => base64Decode(spkSignatureEncoded);
-
-  /// Calculates the fingerprint of the bundle (See
-  /// https://xmpp.org/extensions/xep-0384.html#security § 2).
-  Future<String> getFingerprint() async {
-    return HEX.encode(await ik.getBytes());
+  /// Build a libsignal [PreKeyBundle] using one of the published one-time keys.
+  PreKeyBundle toPreKeyBundle() {
+    final opk = pickPreKey();
+    return PreKeyBundle(
+      registrationId ?? deviceId,
+      deviceId,
+      opk?.key,
+      opk?.value,
+      signedPreKeyId,
+      signedPreKeyPublic,
+      signedPreKeySignature,
+      identityKey,
+    );
   }
+
+  /// Whether a session can be opened with this device (signed-prekey verifies).
+  ///
+  /// Empty one-time pools are fine — Spekey-less sessions still work.
+  bool get isUsable {
+    try {
+      final bundle = toPreKeyBundle();
+      final spk = bundle.getSignedPreKey();
+      if (spk == null) return false;
+      return Curve.verifySignature(
+        bundle.getIdentityKey().publicKey,
+        spk.serialize(),
+        bundle.getSignedPreKeySignature(),
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  String get fingerprint => axolotlFingerprint(identityKey);
 }

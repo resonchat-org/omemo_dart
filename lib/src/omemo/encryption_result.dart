@@ -1,36 +1,31 @@
 import 'package:meta/meta.dart';
+import 'package:omemo_dart/src/errors.dart';
 import 'package:omemo_dart/src/omemo/encrypted_key.dart';
-import 'package:omemo_dart/src/omemo/errors.dart';
 
 @immutable
-class EncryptionResult {
-  const EncryptionResult(
-    this.ciphertext,
-    this.encryptedKeys,
-    this.deviceEncryptionErrors,
-    this.newRatchets,
-    this.replacedRatchets,
-    this.canSend,
-  );
+class AxolotlEncryptionResult {
+  const AxolotlEncryptionResult({
+    required this.ciphertext,
+    required this.iv,
+    required this.encryptedKeys,
+    required this.deviceEncryptionErrors,
+    required this.newSessions,
+    required this.canSend,
+  });
 
-  /// The actual message that was encrypted.
+  /// AES-GCM ciphertext without tag, or null for key-transport.
   final List<int>? ciphertext;
 
-  /// Mapping of the device Id to the key for decrypting ciphertext, encrypted
-  /// for the ratchet with said device Id.
-  final Map<String, List<EncryptedKey>> encryptedKeys;
+  /// 12-byte IV for `<iv>` (null when key-transport / no payload).
+  final List<int>? iv;
 
-  /// Mapping of a JID to
+  /// Bare JID → per-device Signal-wrapped keys (flat list, no `<keys jid>`).
+  final Map<String, List<AxolotlEncryptedKey>> encryptedKeys;
+
   final Map<String, List<EncryptToJidError>> deviceEncryptionErrors;
 
-  /// Mapping of JIDs to a list of device ids for which we created a new ratchet session.
-  final Map<String, List<int>> newRatchets;
+  /// JIDs for which a new Signal session was built during this encrypt.
+  final Map<String, List<int>> newSessions;
 
-  /// Similar to [newRatchets], but the ratchets listed in [replacedRatchets] where also existent before
-  /// and replaced with the new ratchet.
-  final Map<String, List<int>> replacedRatchets;
-
-  /// A flag indicating that the message could be sent like that, i.e. we were able
-  /// to encrypt to at-least one device per recipient.
   final bool canSend;
 }

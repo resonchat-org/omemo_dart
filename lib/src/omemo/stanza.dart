@@ -1,41 +1,41 @@
 import 'package:omemo_dart/src/omemo/encrypted_key.dart';
 
-/// Describes a stanza that was received by the underlying XMPP library.
-class OmemoIncomingStanza {
-  const OmemoIncomingStanza(
-    this.bareSenderJid,
-    this.senderDeviceId,
-    this.keys,
-    this.payload,
-    this.isCatchup,
-  );
+/// Incoming axolotl `<encrypted>` stanza (after XML parse).
+class AxolotlIncomingStanza {
+  const AxolotlIncomingStanza({
+    required this.bareSenderJid,
+    required this.senderDeviceId,
+    required this.keys,
+    required this.iv,
+    required this.payload,
+    this.isCatchup = false,
+  });
 
-  /// The bare JID of the sender of the stanza.
   final String bareSenderJid;
-
-  /// The device ID of the sender.
   final int senderDeviceId;
 
-  /// The included encrypted keys for our own JID
-  final List<EncryptedKey> keys;
+  /// Keys addressed to our device (already filtered by rid by the caller,
+  /// or the full list — manager tries matching rid).
+  final List<AxolotlEncryptedKey> keys;
 
-  /// The string payload included in the <encrypted /> element.
-  final String? payload;
+  /// Base64-decoded `<iv>`, or null when absent.
+  final List<int>? iv;
 
-  /// Flag indicating whether the message was received due to a catchup.
+  /// Base64-decoded `<payload>`, or null for key-transport.
+  final List<int>? payload;
+
   final bool isCatchup;
 }
 
-/// Describes a stanza that is to be sent out
-class OmemoOutgoingStanza {
-  const OmemoOutgoingStanza(
-    this.recipientJids,
-    this.payload,
-  );
+/// Outgoing plaintext to encrypt for one or more bare JIDs.
+class AxolotlOutgoingStanza {
+  const AxolotlOutgoingStanza({
+    required this.recipientJids,
+    required this.payload,
+  });
 
-  /// The JIDs the stanza will be sent to.
   final List<String> recipientJids;
 
-  /// The serialised XML data that should be encrypted.
-  final String? payload;
+  /// UTF-8 body bytes, or null for key-transport / empty OMEMO.
+  final List<int>? payload;
 }

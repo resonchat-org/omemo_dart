@@ -75,3 +75,8 @@ This version is a complete rework of omemo_dart!
 ## 0.6.0
 
 - Bump dependencies to fix running with never version of Dart
+- [BREAKING] Remove the pure-Dart classic OMEMO stack (Double Ratchet, X3DH, TrustManager, protobuf `OmemoManager`)
+- [BREAKING] Replace it with Conversations / XEP-0384 0.3.0 (`AxolotlOmemoManager`, libsignal sessions, AES-128-GCM auth-tag-in-key), still exported from `omemo_dart.dart`
+- [BREAKING] Remove `OmemoKeyPair` / `OmemoPublicKey` / `OmemoPrivateKey` and unused helpers and errors
+- `generateRandomOmemoId` never returns 0 (`1 … 2³¹−1`)
+- Cover the manager, `canSend`, payload crypto and signatures in package tests

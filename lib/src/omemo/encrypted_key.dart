@@ -2,22 +2,18 @@ import 'dart:convert';
 
 import 'package:meta/meta.dart';
 
-/// EncryptedKey is the intermediary format of a <key /> element in the OMEMO message's
-/// <keys /> header.
+/// Intermediary for an axolotl `<key rid="…" prekey="true"?/>` element.
 @immutable
-class EncryptedKey {
-  const EncryptedKey(this.rid, this.value, this.kex);
+class AxolotlEncryptedKey {
+  const AxolotlEncryptedKey(this.rid, this.value, this.prekey);
 
-  /// The id of the device the key is encrypted for.
   final int rid;
 
-  /// The base64-encoded payload.
+  /// Base64 of serialized SignalMessage / PreKeySignalMessage.
   final String value;
 
-  /// Flag indicating whether the payload is a OMEMOKeyExchange (true) or
-  /// an OMEMOAuthenticatedMessage (false).
-  final bool kex;
+  /// Whether this is a PreKeySignalMessage (`prekey="true"`).
+  final bool prekey;
 
-  /// The base64-decoded payload.
   List<int> get data => base64Decode(value);
 }
