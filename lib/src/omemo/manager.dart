@@ -107,18 +107,12 @@ class AxolotlOmemoManager {
       final newSessions = <String, List<int>>{};
       final successes = <String, int>{};
 
-      for (final jid in stanza.recipientJids) {
-        // Prefer a fresh fetchDeviceList over the PEP cache so application
-        // trust filters (BTBV / per-fingerprint distrust) applied in the
-        // fetch callback are not bypassed by an earlier unfiltered push.
-        final fetched = await fetchDeviceList(jid);
-        final devices = fetched ?? await getDevicesFor(jid);
-        // Always include our own other devices when encrypting to ourselves
-        // is requested by the caller (carbons path passes our bare JID).
-        final targetIds = List<int>.from(devices);
-        if (jid == ourJid) {
-          targetIds.removeWhere((id) => id == ourId);
-        }
+      for (final jid in stanza.recipientJids.toSet()) {
+        // Only the callback applies the application's trust policy. A PEP
+        // notification in _deviceList is for discovery, never authorization.
+        final devices = await fetchDeviceList(jid);
+        final targetIds = devices?.toSet() ?? <int>{};
+        if (jid == ourJid) targetIds.remove(ourId);
 
         if (targetIds.isEmpty) {
           if (jid == ourJid) {
@@ -186,7 +180,9 @@ class AxolotlOmemoManager {
       // is sent. Flush every session this fan-out created or ratcheted.
       // Device-list expiry does not come through here: that only marks the
       // identity inactive and leaves the session row in place.
-      await commitDevice(_device);
+      if (newSessions.isNotEmpty || encryptedKeys.isNotEmpty) {
+        await commitDevice(_device);
+      }
 
       return AxolotlEncryptionResult(
         ciphertext: ciphertext,
@@ -319,10 +315,14 @@ class AxolotlOmemoManager {
     _trackedPreKeyIds.addAll(ids);
   }
 
-  Future<List<int>> replenishPreKeys(int count) async {
-    final ids = await _device.replenishPreKeys(count);
-    trackPreKeyIds(ids);
-    await commitDevice(_device);
-    return ids;
+  Future<List<int>> replenishPreKeys(int count) {
+    return _lock.synchronized(() async {
+      final ids = await _device.replenishPreKeys(count);
+      if (ids.isNotEmpty) {
+        trackPreKeyIds(ids);
+        await commitDevice(_device);
+      }
+      return ids;
+    });
   }
 }
